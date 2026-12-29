@@ -34,16 +34,41 @@ from orbitsight.inject import inject_window
 # --------------------------------------------------------------------------- #
 #  Dataset
 # --------------------------------------------------------------------------- #
+def contrast_equalize(vox, tbins):
+    """Rank-based histogram equalization of the voxel COUNT channels (first
+    tbins*2). Flattens the event-count distribution over occupied cells so dim,
+    low-count objects are amplified relative to the bright background floor
+    (the CS-YOLOv5 'histogram equalization' idea, adapted to event voxels). The
+    appended time-surface / motion-comp channels are left untouched."""
+    ch = vox[:tbins * 2]                      # view -> in-place edit of vox
+    nz = ch > 0
+    n = int(nz.sum())
+    if n < 8:
+        return vox
+    vals = ch[nz]
+    order = np.argsort(vals, kind="stable")
+    ranks = np.empty(n, dtype=np.float32)
+    ranks[order] = np.linspace(1.0 / n, 1.0, n, dtype=np.float32)
+    ch[nz] = ranks * float(vals.max())        # count -> rank, rescaled to prior max
+    return vox
+
+
 class WindowSet(Dataset):
     def __init__(self, data_dir, sequences, cfg, grid, tbins,
                  neg_per_pos=1.5, seed=0, augment=False, context=0,
                  _items=None, _events=None, _sensors=None, aug_cfg=None,
                  time_surface=False, inject=False, inject_cfg=None, crop_lib=None,
-                 motion_comp=False):
+                 motion_comp=False, contrast_eq=False, contrast_eq_p=0.5):
         self.grid, self.tbins, self.cfg = grid, tbins, cfg
         self.time_surface = time_surface   # fuse Time-Surface channels (TAR)
         self.motion_comp = motion_comp     # fuse global-motion-stabilized channels
         self.augment = augment
+        # Contrast Mosaic (hist-eq piece, CS-YOLOv5): training-only voxel contrast
+        # equalization -- rank-flatten the per-cell event-count histogram so dim/low-
+        # count objects (Thuraya3) stand out from the background floor. Applied to a
+        # fraction of TRAIN windows only; inference is untouched (0 added CPU cost).
+        self.contrast_eq = contrast_eq
+        self.contrast_eq_p = contrast_eq_p
         self.aug_cfg = aug_cfg          # None -> default AugCfg; else an override
         self.context = context          # +/- windows of temporal context
         self._rng = np.random.default_rng(seed + 7)
@@ -129,6 +154,8 @@ class WindowSet(Dataset):
                 xn, yn, pol, t, box = augment_events(xn, yn, pol, t, box, ws, we, self._rng)
         vox = voxelize(xn, yn, pol, t, ws, we, 1.0, 1.0, self.grid, self.tbins,
                        time_surface=self.time_surface, motion_comp=self.motion_comp)
+        if self.contrast_eq and self.augment and self._rng.random() < self.contrast_eq_p:
+            vox = contrast_equalize(vox, self.tbins)
         has = box is not None
         b = np.array(box if has else (0, 0, 0, 0), dtype=np.float32)
         return torch.from_numpy(vox), torch.tensor(float(has)), torch.from_numpy(b)

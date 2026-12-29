@@ -163,6 +163,24 @@ def main():
                          "polarity-split. Stars align/sharpen; a differently-moving RSO "
                          "smears -> the raw-vs-stabilized residual separates object from "
                          "moving stars. C = tbins*2 -> +2. Requires retraining.")
+    ap.add_argument("--contrast-eq", action="store_true",
+                    help="Contrast Mosaic (hist-eq piece, CS-YOLOv5): training-only voxel "
+                         "contrast equalization -- rank-flatten the per-cell event-count "
+                         "histogram so dim/low-count objects (Thuraya3) rise above the "
+                         "background floor. Applied to a fraction of train windows; "
+                         "inference untouched (0 CPU cost). A/B against the base.")
+    ap.add_argument("--awm", action="store_true",
+                    help="add the AWM channel-attention block (CS-YOLOv5 / SE-CBAM) before "
+                         "the heads: global max+avg pool -> bottleneck MLP -> sigmoid gate "
+                         "re-weighting feature channels (up-weight object channels, damp "
+                         "star/noise). Near-identity at init, tiny CPU cost. A/B lever.")
+    ap.add_argument("--siem", action="store_true",
+                    help="add the Spatial Information Enhancement Module (CS-YOLOv5, "
+                         "adapted for events) before the heads: horizontal 1x3 + vertical "
+                         "3x1 directional convs, residual/zero-init so it's identity at "
+                         "start. Event RSOs are directional streaks vs point-like stars; "
+                         "this captures that. Optional architectural lever (small CPU cost). "
+                         "Requires retraining; A/B against the base.")
     ap.add_argument("--min-radius", type=int, default=1,
                     help="floor for the heatmap Gaussian splat radius (cells). The "
                          "0.3*max(w,h) formula collapses to ~1 cell for a ~10 px object, "
@@ -197,7 +215,8 @@ def main():
                          augment=args.augment, context=args.context, _items=tr_items,
                          _events=full.events, _sensors=full.sensors, aug_cfg=dim_cfg,
                          time_surface=args.time_surface, motion_comp=args.motion_comp,
-                         inject=args.inject, inject_cfg=inject_cfg, crop_lib=crop_lib)
+                         inject=args.inject, inject_cfg=inject_cfg, crop_lib=crop_lib,
+                         contrast_eq=args.contrast_eq)
     val_ds = WindowSet(None, None, DEFAULT_CONFIG, args.grid, args.tbins,
                        augment=False, context=args.context, _items=va_items,
                        _events=full.events, _sensors=full.sensors,
@@ -230,7 +249,8 @@ def main():
     model = EventCenterNet(grid=args.grid, patch=args.patch, tbins=args.tbins,
                            dim=args.dim, hm_div=args.hm_div, enc_layers=args.enc_layers,
                            variant=args.variant, time_surface=args.time_surface,
-                           motion_comp=args.motion_comp).to(device)
+                           motion_comp=args.motion_comp, siem=args.siem,
+                           awm=args.awm).to(device)
     hm_size = model.hm
     print(f"[model] CenterNet-{args.variant.upper()} hm={hm_size} "
           f"{sum(p.numel() for p in model.parameters())/1e6:.2f}M params")
@@ -249,7 +269,9 @@ def main():
                 "min_radius": args.min_radius,
                 "time_surface": bool(args.time_surface),
                 "motion_comp": bool(args.motion_comp),
-                "inject": bool(args.inject), "inject_p": args.inject_p}
+                "inject": bool(args.inject), "inject_p": args.inject_p,
+                "siem": bool(args.siem), "contrast_eq": bool(args.contrast_eq),
+                "awm": bool(args.awm)}
     if args.time_surface:
         print("[time-surface] TAR fusion ON: +2 exp-decay Time-Surface channels "
               f"(input C = {args.tbins * 2} -> {args.tbins * 2 + 2})")

@@ -1,0 +1,10 @@
+[grpo] DVX_Filtered_Thuraya3_32404_2025-01-20-20-02-43  sensor=DVX  adapt-clips=9  group=10  epochs=3  lr=0.001
+[grpo] using HAND-CRAFTED reward
+[grpo] BEFORE : AP@0.5=0.042  P=0.307  R=0.112  F1=0.164  (dets=101, gt=278)
+  [adapt] epoch 1/3  mean reward=+0.789  tau=0.992 bias=-0.001 |gamma|=0.0019 |beta|=0.0006
+  [adapt] epoch 2/3  mean reward=+0.882  tau=0.984 bias=+0.000 |gamma|=0.0037 |beta|=0.0009
+  [adapt] epoch 3/3  mean reward=+0.851  tau=0.976 bias=+0.000 |gamma|=0.0053 |beta|=0.0010
+  [adapt] restored best-reward phi (reward=+0.882)
+[grpo] AFTER  : AP@0.5=0.068  P=0.402  R=0.140  F1=0.208  (dets=97, gt=278)
+[grpo] delta  : AP +0.025  F1 +0.044
+[grpo] NOTE: theta0 saw this sensor in training -> lower bound on the domain-gap benefit. True leave-one-sensor-out needs a retrained held-out model.

@@ -2,13 +2,15 @@
 # OrbitSight deep-model container entrypoint — reproduces the winning pipeline
 # (multi-window temporal-context CenterNet + TTA, per-sensor routed).
 #
-# Non-interactive, offline.  For every *_labeled_events.npy in the mounted
-# dataset it writes a prediction file, then (if GT is present) the frozen
+# Non-interactive, offline.  For every event file in the mounted dataset —
+# Phase 1 (*_labeled_events.npy, 6 cols) or Phase 2 (*_events.npy, 5 cols) — it
+# writes a <seq>_pred.txt prediction file, then (if GT is present) the frozen
 # evaluator's Evaluation_Metrics.xlsx — all into the team output folder.
 #
 # Mounted paths (challenge spec):
-#   /OrbitSight_dataset      (read-only)  event recordings + GT
-#   /work/teamName/DDMMYYYY  (write)      predictions + scoring sheet
+#   /OrbitSight_dataset                       (read-only)  Phase 1 recordings + GT
+#   /OrbitSight_dataset/Phase2_Testing_sets   (read-only)  Phase 2 unseen set
+#   /work/teamName/DDMMYYYY                   (write)      predictions + scoring sheet
 #
 # Everything below is overridable via env vars (see docker run examples in the
 # Dockerfile header).  Defaults reproduce the deployed real-time result on CPU
@@ -66,17 +68,33 @@ if [ -z "$(first_present $MODELS)" ]; then
 fi
 
 # List the sequence base-names of one split whose sensor matches $1 (grep token).
+# Handles both Phase 1 (<seq>_labeled_events.npy) and Phase 2 (<seq>_events.npy)
+# naming.  A Phase 1 file matches both globs, so strip the labeled suffix first
+# and de-dup with sort -u.
 seqs_for () { # $1 = split dir, $2 = sensor token (EVK4|DAVIS|DVX) or "" for all
-    for p in "$1"/*_labeled_events.npy; do
+    { for p in "$1"/*_labeled_events.npy "$1"/*_events.npy; do
         [ -e "$p" ] || continue
-        b="$(basename "$p")"; b="${b%_labeled_events.npy}"
+        b="$(basename "$p")"
+        case "$b" in
+            *_labeled_events.npy) b="${b%_labeled_events.npy}" ;;   # Phase 1
+            *_events.npy)         b="${b%_events.npy}" ;;           # Phase 2
+        esac
         if [ -z "$2" ] || echo "$b" | grep -qi "$2"; then echo "$b"; fi
+      done; } | sort -u
+}
+
+# True if a split dir holds at least one Phase 1 or Phase 2 event file.
+# (A plain `ls a b` exits non-zero if *either* glob is empty, so loop instead.)
+has_events () {
+    for p in "$1"/*_labeled_events.npy "$1"/*_events.npy; do
+        [ -e "$p" ] && return 0
     done
+    return 1
 }
 
 infer_split () {
     src="$1"
-    ls "$src"/*_labeled_events.npy >/dev/null 2>&1 || return 0
+    has_events "$src" || return 0
     echo "[run_infer] inferring split: $src"
     if [ -n "$EVK4_MODELS" ]; then
         # Per-sensor router: EVK4 -> cross-grid, DAVIS/DVX -> temporal ensemble.
@@ -99,16 +117,19 @@ infer_split () {
     fi
 }
 
-if [ -d "${DATASET}/Testing_sets" ] || [ -d "${DATASET}/Training_sets" ]; then
-    infer_split "${DATASET}/Training_sets"
-    infer_split "${DATASET}/Testing_sets"
-else
-    infer_split "${DATASET}"                       # flat layout
-fi
+# Process every split dir that is present (Phase 1 train/test + Phase 2), so a
+# single mount can carry both.  Fall back to a flat layout only if none exist.
+split_seen=0
+for split in Training_sets Testing_sets Phase2_Testing_sets; do
+    [ -d "${DATASET}/${split}" ] || continue
+    infer_split "${DATASET}/${split}"
+    split_seen=1
+done
+[ "$split_seen" = 0 ] && infer_split "${DATASET}"   # flat layout
 
 # DAVIS + Stars3 -> grid-256 hard-negative model (overrides their predictions).
 if [ -f "$G256_MODEL" ]; then
-    for split in "${DATASET}/Testing_sets" "${DATASET}/Training_sets" "${DATASET}"; do
+    for split in "${DATASET}/Testing_sets" "${DATASET}/Training_sets" "${DATASET}/Phase2_Testing_sets" "${DATASET}"; do
         [ -d "$split" ] || continue
         SEQS="$(seqs_for "$split" Stars3) $(seqs_for "$split" DAVIS)"
         [ -n "$(echo $SEQS)" ] || continue
@@ -123,7 +144,7 @@ fi
 
 # Thuraya3 faint object -> coasting Kalman recall recovery (in place, on $OUT).
 if [ "$COAST" = "1" ]; then
-    for split in "${DATASET}/Testing_sets" "${DATASET}/Training_sets" "${DATASET}"; do
+    for split in "${DATASET}/Testing_sets" "${DATASET}/Training_sets" "${DATASET}/Phase2_Testing_sets" "${DATASET}"; do
         [ -d "$split" ] || continue
         TH="$(seqs_for "$split" Thuraya3)"
         [ -n "$(echo $TH)" ] || continue
@@ -132,6 +153,15 @@ if [ "$COAST" = "1" ]; then
             --out-dir "$OUT" --max-coast "$COAST_MAX" --decay 0.92 --sequences $TH
     done
 fi
+
+# Required submission file: <sequence>_pred.txt (same tab-separated format as
+# the internal <seq>_bb_windows_40ms.txt — identical columns/header).
+echo "[run_infer] writing <sequence>_pred.txt files"
+for f in "${OUT}"/*_bb_windows_40ms.txt; do
+    [ -e "$f" ] || continue
+    b="$(basename "$f")"; b="${b%_bb_windows_40ms.txt}"
+    cp "$f" "${OUT}/${b}${ORBITSIGHT_PRED_SUFFIX:-_pred.txt}"
+done
 
 echo "[run_infer] generating Evaluation_Metrics.xlsx"
 python3 scripts/evaluate_wrapper.py --dataset "${DATASET}" \

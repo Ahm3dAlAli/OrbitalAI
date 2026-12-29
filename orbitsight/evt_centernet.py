@@ -61,10 +61,61 @@ class SSMMixer(nn.Module):
         return r + self.out(y)
 
 
+class SIEM(nn.Module):
+    """Spatial Information Enhancement Module (adapted from CS-YOLOv5, Yuan et al.
+    2023, for event data). Moving RSOs leave *directional streaks* in a voxel
+    window while background stars are near-point; a horizontal (1x3) and a vertical
+    (3x1) conv branch capture that directional structure and help separate objects
+    from the star field. Lightweight + residual with a ZERO-INIT fuse conv, so at
+    init it is the identity (u + 0) — it can only add signal, never destroy the
+    pretrained features, and is safe to switch on for an ablation. Optional
+    (--siem); costs a few CPU-ms at inference (fine within the 40 ms budget)."""
+
+    def __init__(self, ch):
+        super().__init__()
+        h = ch // 2
+        self.hb = nn.Sequential(nn.Conv2d(h, h, (1, 3), padding=(0, 1)),
+                                nn.GroupNorm(1, h), nn.GELU())
+        self.vb = nn.Sequential(nn.Conv2d(h, h, (3, 1), padding=(1, 0)),
+                                nn.GroupNorm(1, h), nn.GELU())
+        self.fuse = nn.Conv2d(ch, ch, 1)
+        nn.init.zeros_(self.fuse.weight); nn.init.zeros_(self.fuse.bias)   # identity at init
+
+    def forward(self, u):
+        a, b = u.chunk(2, dim=1)
+        y = torch.cat([self.hb(a), self.vb(b)], dim=1)
+        return u + self.fuse(y)
+
+
+class AWM(nn.Module):
+    """Channel attention (CS-YOLOv5 'AWM' / SE-CBAM channel block, adapted): re-weight
+    feature channels by their global importance so the net can up-weight channels that
+    carry object signal and damp star-field/noise channels. Global MAX + AVG pool ->
+    shared bottleneck MLP -> summed -> sigmoid gate, multiplied back onto the map.
+    Cheap (two small FCs, negligible CPU). The gate is initialized ~1 (zero-weight +
+    positive-bias last layer) so it starts as the identity and can only learn to
+    modulate -- safe to switch on for an ablation. Optional (--awm)."""
+
+    def __init__(self, ch, r=8):
+        super().__init__()
+        h = max(ch // r, 4)
+        self.fc1 = nn.Linear(ch, h)
+        self.fc2 = nn.Linear(h, ch)
+        nn.init.zeros_(self.fc2.weight)
+        nn.init.constant_(self.fc2.bias, 2.0)     # 2 branches -> sigmoid(~4) ~ 0.98 ~ identity
+
+    def forward(self, u):
+        b, c, _, _ = u.shape
+        mx = u.amax(dim=(2, 3))                    # (B,C) global max-pool
+        av = u.mean(dim=(2, 3))                    # (B,C) global avg-pool
+        a = self.fc2(F.relu(self.fc1(mx))) + self.fc2(F.relu(self.fc1(av)))
+        return u * torch.sigmoid(a).view(b, c, 1, 1)
+
+
 class EventCenterNet(nn.Module):
     def __init__(self, grid=128, patch=8, tbins=3, dim=128, heads=4,
                  enc_layers=3, hm_div=2, variant="evt", time_surface=False,
-                 motion_comp=False):
+                 motion_comp=False, siem=False, awm=False):
         super().__init__()
         self.grid, self.patch, self.tbins = grid, patch, tbins
         self.time_surface = time_surface
@@ -90,6 +141,8 @@ class EventCenterNet(nn.Module):
             ch //= 2
             size *= 2
         self.up = nn.Sequential(*ups) if ups else nn.Identity()
+        self.siem = SIEM(ch) if siem else None
+        self.awm = AWM(ch) if awm else None
         self.hm_head = nn.Conv2d(ch, 1, 1)
         self.wh_head = nn.Conv2d(ch, 2, 1)
         self.off_head = nn.Conv2d(ch, 2, 1)
@@ -109,6 +162,10 @@ class EventCenterNet(nn.Module):
             x = ffn(attn(x, key_pad))
         fmap = x.transpose(1, 2).reshape(B, -1, self.gp, self.gp)
         u = self.up(fmap)
+        if self.siem is not None:
+            u = self.siem(u)
+        if self.awm is not None:
+            u = self.awm(u)
         return self.hm_head(u), self.wh_head(u), self.off_head(u)
 
 

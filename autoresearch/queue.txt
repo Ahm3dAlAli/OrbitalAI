@@ -1,0 +1,3 @@
+# pending confirm-grade experiments (launch when a GPU frees)
+S c_minrad2 --iou-size --iou-margin 0.15 --iou-lambda 2.0 --min-radius 2 | --epochs 100 --patience 15
+T t_ctx5 --context 5 | --epochs 100 --patience 15

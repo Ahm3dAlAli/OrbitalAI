@@ -1,0 +1,10 @@
+[grpo] 2025_12_23_20_53_46_EVK4_mag7.3  sensor=EVK4  adapt-clips=12  group=10  epochs=3  lr=0.001
+[grpo] using HAND-CRAFTED reward
+[grpo] BEFORE : AP@0.5=0.760  P=0.825  R=0.878  F1=0.851  (dets=1349, gt=1267)
+  [adapt] epoch 1/3  mean reward=+1.173  tau=0.990 bias=-0.000 |gamma|=0.0033 |beta|=0.0044
+  [adapt] epoch 2/3  mean reward=+1.228  tau=0.980 bias=-0.000 |gamma|=0.0067 |beta|=0.0056
+  [adapt] epoch 3/3  mean reward=+1.186  tau=0.970 bias=+0.000 |gamma|=0.0092 |beta|=0.0062
+  [adapt] restored best-reward phi (reward=+1.228)
+[grpo] AFTER  : AP@0.5=0.783  P=0.741  R=0.875  F1=0.802  (dets=1496, gt=1267)
+[grpo] delta  : AP +0.022  F1 -0.049
+[grpo] NOTE: theta0 saw this sensor in training -> lower bound on the domain-gap benefit. True leave-one-sensor-out needs a retrained held-out model.

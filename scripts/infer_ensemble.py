@@ -37,7 +37,8 @@ def load(path, device):
                        dim=c["dim"], hm_div=c["hm_div"],
                        enc_layers=c.get("enc_layers", 3), variant=c["variant"],
                        time_surface=c.get("time_surface", False),
-                       motion_comp=c.get("motion_comp", False))
+                       motion_comp=c.get("motion_comp", False),
+                       siem=c.get("siem", False), awm=c.get("awm", False))
     m.load_state_dict(b["state_dict"]); m.eval(); m.to(device)
     return m, c
 
@@ -157,8 +158,7 @@ def main():
     print(f"[INFO] ensemble of {len(models)} models grids={grids} "
           f"tta={args.tta} [{device}]"
           + ("  (cross-grid: heatmaps resized to common res)" if len(grids) > 1 else ""))
-    seqs = args.sequences or sorted(os.path.basename(p)[:-len(D.EV_SUFFIX)]
-        for p in glob.glob(os.path.join(args.data_dir, "*" + D.EV_SUFFIX)))
+    seqs = args.sequences or D.list_sequences(args.data_dir)
     os.makedirs(args.out_dir, exist_ok=True)
     for i, seq in enumerate(seqs, 1):
         p = D.find_event_file(args.data_dir, seq)

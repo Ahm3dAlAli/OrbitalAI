@@ -7,6 +7,7 @@ Event array columns (N, 6):
 from __future__ import annotations
 
 import csv
+import glob
 import os
 from dataclasses import dataclass
 from typing import Iterator, Optional
@@ -20,7 +21,14 @@ PRED_HEADER = [
     "center_x", "center_y", "width", "height", "confidence",
 ]
 GT_SUFFIX = "_bb_windows_40ms.txt"
-EV_SUFFIX = "_labeled_events.npy"
+PRED_SUFFIX = "_pred.txt"
+# Event-stream file suffixes, Phase 1 first.  Phase 2 renamed the files from
+# ``<seq>_labeled_events.npy`` (6 cols, label in col 4) to ``<seq>_events.npy``
+# (5 cols, no label).  A Phase 1 name also *ends with* ``_events.npy``, so the
+# labeled suffix MUST be tested first or a Phase 1 sequence keeps a "_labeled"
+# tail in its name and its prediction file will not match.
+EV_SUFFIXES = ("_labeled_events.npy", "_events.npy")
+EV_SUFFIX = EV_SUFFIXES[0]          # back-compat default (Phase 1)
 
 
 # --------------------------------------------------------------------------- #
@@ -60,7 +68,10 @@ class Events:
         y = np.ascontiguousarray(arr[:, COL_Y], dtype=np.float32)
         pol = np.ascontiguousarray(arr[:, COL_POL]).astype(np.int8)
         t = np.ascontiguousarray(arr[:, COL_T]).astype(np.int64)
-        if arr.shape[1] > COL_LABEL:
+        # Only the 6-column Phase 1 layout carries a label in col 4.  In the
+        # 5-column Phase 2 layout col 4 is ``relative_timestamp_us`` — must NOT
+        # be read as a label.  Label is unused at inference either way.
+        if arr.shape[1] >= 6:
             label = np.ascontiguousarray(arr[:, COL_LABEL]).astype(np.int8)
         else:
             label = np.zeros(x.shape[0], dtype=np.int8)
@@ -71,9 +82,37 @@ class Events:
         return Events(self.x[:n], self.y[:n], self.pol[:n], self.t[:n], self.label[:n])
 
 
+def seq_name_from_file(path: str) -> Optional[str]:
+    """Strip the Phase 1/2 event suffix from a file name -> sequence name,
+    or ``None`` if it is not an event file.  Tests the labeled suffix first."""
+    name = os.path.basename(path)
+    for suf in EV_SUFFIXES:
+        if name.endswith(suf):
+            return name[: -len(suf)]
+    return None
+
+
 def find_event_file(data_dir: str, seq: str) -> Optional[str]:
-    p = os.path.join(data_dir, seq + EV_SUFFIX)
-    return p if os.path.exists(p) else None
+    """Locate a sequence's event ``.npy``, trying Phase 1 then Phase 2 naming."""
+    for suf in EV_SUFFIXES:
+        p = os.path.join(data_dir, seq + suf)
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def list_sequences(data_dir: str) -> list[str]:
+    """Sorted, de-duplicated sequence names for every event file in a dir,
+    across both Phase 1 (``_labeled_events.npy``) and Phase 2 (``_events.npy``)
+    naming.  A Phase 1 file matches both suffixes; the labeled-first order in
+    ``seq_name_from_file`` yields the correct name, and the dict de-dups."""
+    found: dict[str, str] = {}
+    for suf in EV_SUFFIXES:
+        for p in glob.glob(os.path.join(data_dir, "*" + suf)):
+            seq = seq_name_from_file(p)
+            if seq is not None:
+                found.setdefault(seq, p)
+    return sorted(found)
 
 
 def load_gt_boxes(path: str) -> list[tuple]:

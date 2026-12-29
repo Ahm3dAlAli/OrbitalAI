@@ -1,0 +1,10 @@
+[grpo] 2025_12_23_20_53_46_EVK4_mag7.3  sensor=EVK4  adapt-clips=12  group=10  epochs=3  lr=0.001
+[grpo] using LEARNED reward model: models/reward_mlp_evk4tgt.pt  features=['mean_score', 'mean_density', 'smooth_w', 'r_rel']
+[grpo] BEFORE : AP@0.5=0.760  P=0.825  R=0.878  F1=0.851  (dets=1349, gt=1267)
+  [adapt] epoch 1/3  mean reward=+0.436  tau=0.989 bias=-0.000 |gamma|=0.0036 |beta|=0.0044
+  [adapt] epoch 2/3  mean reward=+0.450  tau=0.979 bias=-0.000 |gamma|=0.0063 |beta|=0.0081
+  [adapt] epoch 3/3  mean reward=+0.448  tau=0.969 bias=+0.000 |gamma|=0.0095 |beta|=0.0120
+  [adapt] restored best-reward phi (reward=+0.450)
+[grpo] AFTER  : AP@0.5=0.640  P=0.521  R=0.833  F1=0.641  (dets=2026, gt=1267)
+[grpo] delta  : AP -0.120  F1 -0.210
+[grpo] NOTE: theta0 saw this sensor in training -> lower bound on the domain-gap benefit. True leave-one-sensor-out needs a retrained held-out model.

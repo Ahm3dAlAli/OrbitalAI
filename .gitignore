@@ -45,3 +45,12 @@ fetch_remaining.sh
 
 # rolf training logs (regenerable)
 logs/
+
+# Claude Code local config / session data
+.claude/
+
+# nested/duplicate repo copy (has its own .git — do NOT commit as a gitlink)
+/OrbitalAI/
+
+# smoke-test model artifact
+models/auto_smoke01.pt

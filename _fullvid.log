@@ -1,0 +1,2 @@
+[demo] wrote figures_ttl/orbitsight_full_track.mp4  frames=8266  330.6s @ 25fps
+[demo] per-window inference: median=14.4 ms  p90=23.0 ms  (CPU, incl. voxelize+forward+decode)
